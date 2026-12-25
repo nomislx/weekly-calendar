@@ -163,18 +163,138 @@ const handleCompositionEnd = (e) => {
     status: official?.[1] || ''
   }
 }
-  const uploadPhoto = async (event) => {
-    const file = event.target.files?.[0]; if (!file) return
-    const extension = file.name.split('.').pop()?.toLowerCase()
-    const isHeic = ['heic','heif'].includes(extension) || ['image/heic','image/heif','image/heic-sequence','image/heif-sequence'].includes(file.type.toLowerCase())
-    if (!file.type.startsWith('image/') && !isHeic) { setUploadMessage('暂不支持该文件格式，请选择 JPG、PNG、WebP 或 HEIC。'); event.target.value=''; return }
-    try {
-      setUploadMessage(isHeic?'正在转换 HEIC 图片…':'')
-      let blob=file
-      if(isHeic){const converted=await heic2any({blob:file,toType:'image/jpeg',quality:.92});blob=Array.isArray(converted)?converted[0]:converted}
-      const reader=new FileReader(); reader.onload=()=>{setPhoto(String(reader.result));setPhotoName(file.name);setZoom(1);setOffsetX(0);setOffsetY(0);setUploadMessage(isHeic?'HEIC 已转换并载入。':'照片已载入。')};reader.onerror=()=>setUploadMessage('读取照片失败，请换一张图片重试。');reader.readAsDataURL(blob)
-    } catch(error){console.error(error);setUploadMessage('HEIC 转换失败。请确认文件完整，或先转换为 JPG。')} finally{event.target.value=''}
+
+const uploadPhoto = async (event) => {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const MAX_SIZE = 20 * 1024 * 1024
+  const MAX_PIXELS = 40_000_000
+
+  const extension = file.name.split('.').pop()?.toLowerCase()
+
+  const isHeic = ['heic', 'heif'].includes(extension) ||
+    ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence']
+      .includes(file.type.toLowerCase())
+
+  const supportedTypes = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
   }
+
+  const expectedType = supportedTypes[extension]
+
+  const resetInput = () => {
+    event.target.value = ''
+  }
+
+  if (file.size > MAX_SIZE) {
+    setUploadMessage('图片不能超过 20 MB，请压缩后重新上传。')
+    resetInput()
+    return
+  }
+
+  if (!isHeic && !expectedType) {
+    setUploadMessage('暂不支持该格式，请选择 JPG、PNG、WebP、GIF 或 HEIC。')
+    resetInput()
+    return
+  }
+
+  if (!isHeic && file.type && file.type !== expectedType) {
+    setUploadMessage('文件格式与扩展名不一致，请重新选择图片。')
+    resetInput()
+    return
+  }
+
+  try {
+    setUploadMessage(isHeic ? '正在转换 HEIC 图片…' : '正在读取图片…')
+
+    let blob = file
+
+    if (isHeic) {
+      const converted = await heic2any({
+        blob: file,
+        toType: 'image/jpeg',
+        quality: 0.92
+      })
+
+      blob = Array.isArray(converted) ? converted[0] : converted
+    }
+
+    if (!blob || !blob.type?.startsWith('image/')) {
+      throw new Error('图片转换结果无效')
+    }
+
+    if (blob.size > MAX_SIZE) {
+      throw new Error('转换后的图片超过 20 MB')
+    }
+
+    const imageUrl = URL.createObjectURL(blob)
+
+    try {
+      const dimensions = await new Promise((resolve, reject) => {
+        const img = new Image()
+
+        img.onload = () => {
+          resolve({
+            width: img.naturalWidth,
+            height: img.naturalHeight
+          })
+        }
+
+        img.onerror = () => reject(new Error('图片无法解码'))
+
+        img.src = imageUrl
+      })
+
+      const pixels = dimensions.width * dimensions.height
+
+      if (
+        !dimensions.width ||
+        !dimensions.height ||
+        pixels > MAX_PIXELS
+      ) {
+        throw new Error('图片分辨率超过 4000 万像素')
+      }
+    } finally {
+      URL.revokeObjectURL(imageUrl)
+    }
+
+    const reader = new FileReader()
+
+    reader.onload = () => {
+      setPhoto(String(reader.result))
+      setPhotoName(file.name)
+      setZoom(1)
+      setOffsetX(0)
+      setOffsetY(0)
+      setUploadMessage(isHeic ? 'HEIC 已转换并载入。' : '照片已载入。')
+    }
+
+    reader.onerror = () => {
+      setUploadMessage('读取照片失败，请换一张图片重试。')
+    }
+
+    reader.readAsDataURL(blob)
+
+  } catch (error) {
+    console.error(error)
+
+    setUploadMessage(
+      error.message === '图片分辨率超过 4000 万像素'
+        ? '图片分辨率过高，最大支持 4000 万像素。'
+        : error.message === '转换后的图片超过 20 MB'
+          ? '转换后的图片超过 20 MB，请使用较小的图片。'
+          : '图片读取或转换失败，请确认文件完整，或尝试转换为 JPG。'
+    )
+  } finally {
+    resetInput()
+  }
+}
+
   const exportPng = async () => {
     const node = canvasRef.current
     if(!node || busy)return
